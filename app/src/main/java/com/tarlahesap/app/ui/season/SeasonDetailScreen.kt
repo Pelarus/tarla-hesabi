@@ -16,13 +16,11 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,6 +67,7 @@ import com.tarlahesap.app.ui.common.money
 import com.tarlahesap.app.ui.common.signedColor
 import com.tarlahesap.app.ui.stock.qty
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 data class SeasonDetailUi(val detail: SeasonDetail, val names: Map<String, String>) {
     fun name(id: String) = names[id] ?: "?"
@@ -79,7 +78,7 @@ class SeasonDetailViewModel(repo: TarimRepository, id: String) : ViewModel() {
     // Silinmiş kişilerin adları da gerekebilir; kişi silme kullanımdaysa engelli olduğundan people() yeterli.
     val ui = combine(repo.seasonDetail(id), repo.people()) { d, ps ->
         SeasonDetailUi(d, ps.associate { it.id to it.name })
-    }
+    }.distinctUntilChanged()
 }
 
 private val TABS = listOf("Özet", "Masraflar", "Gelirler", "Ödemeler")

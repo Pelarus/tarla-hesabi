@@ -33,6 +33,17 @@ interface PersonDao {
     @Query("SELECT * FROM person WHERE isSelf = 1 AND deleted = 0 LIMIT 1")
     suspend fun self(): PersonEntity?
 
+    @Query(
+        """SELECT EXISTS(
+            SELECT 1 FROM season_share WHERE personId = :id AND deleted = 0
+            UNION ALL SELECT 1 FROM stock_item WHERE ownerId = :id AND deleted = 0
+            UNION ALL SELECT 1 FROM expense WHERE contributorId = :id AND deleted = 0
+            UNION ALL SELECT 1 FROM income WHERE receiverId = :id AND deleted = 0
+            UNION ALL SELECT 1 FROM payment WHERE (fromId = :id OR toId = :id) AND deleted = 0
+        )"""
+    )
+    suspend fun isUsed(id: String): Boolean
+
     @Upsert suspend fun upsert(p: PersonEntity)
 }
 
@@ -43,6 +54,9 @@ interface FieldDao {
 
     @Query("SELECT * FROM field WHERE id = :id")
     suspend fun get(id: String): FieldEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM season WHERE fieldId = :id AND deleted = 0)")
+    suspend fun isUsed(id: String): Boolean
 
     @Upsert suspend fun upsert(f: FieldEntity)
 }
@@ -73,9 +87,6 @@ interface SeasonDao {
 
     @Query("UPDATE season_share SET deleted = 1, updatedAt = :at WHERE seasonId = :seasonId AND deleted = 0")
     suspend fun deleteShares(seasonId: String, at: Long)
-
-    @Query("SELECT COUNT(*) FROM season_share WHERE personId = :personId AND deleted = 0")
-    suspend fun countSharesOf(personId: String): Int
 }
 
 @Dao

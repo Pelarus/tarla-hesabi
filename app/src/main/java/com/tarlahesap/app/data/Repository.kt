@@ -85,20 +85,11 @@ class RoomTarimRepository(private val db: AppDatabase) : TarimRepository {
     override suspend fun person(id: String) = persons.get(id)
     override suspend fun savePerson(p: PersonEntity) = persons.upsert(p.copy(updatedAt = now()))
 
-    override suspend fun deletePerson(id: String): Boolean {
-        val p = persons.get(id) ?: return true
-        if (p.isSelf || seasons.countSharesOf(id) > 0) return false
-        val used = db.query(
-            """SELECT 1 FROM stock_item WHERE ownerId = ?1 AND deleted = 0
-               UNION ALL SELECT 1 FROM expense WHERE contributorId = ?1 AND deleted = 0
-               UNION ALL SELECT 1 FROM income WHERE receiverId = ?1 AND deleted = 0
-               UNION ALL SELECT 1 FROM payment WHERE (fromId = ?1 OR toId = ?1) AND deleted = 0
-               LIMIT 1""",
-            arrayOf(id),
-        ).use { it.moveToFirst() }
-        if (used) return false
+    override suspend fun deletePerson(id: String): Boolean = db.withTransaction {
+        val p = persons.get(id) ?: return@withTransaction true
+        if (p.isSelf || persons.isUsed(id)) return@withTransaction false
         persons.upsert(p.copy(deleted = true, updatedAt = now()))
-        return true
+        true
     }
 
     override suspend fun ensureSelf(): PersonEntity = db.withTransaction {
@@ -111,9 +102,7 @@ class RoomTarimRepository(private val db: AppDatabase) : TarimRepository {
 
     override suspend fun deleteField(id: String): Boolean = db.withTransaction {
         val f = fieldDao.get(id) ?: return@withTransaction true
-        val used = db.query("SELECT 1 FROM season WHERE fieldId = ? AND deleted = 0 LIMIT 1", arrayOf(id))
-            .use { it.moveToFirst() }
-        if (used) return@withTransaction false
+        if (fieldDao.isUsed(id)) return@withTransaction false
         fieldDao.upsert(f.copy(deleted = true, updatedAt = now()))
         true
     }
@@ -123,25 +112,37 @@ class RoomTarimRepository(private val db: AppDatabase) : TarimRepository {
         combine(ledger.observeAllExpenses(), ledger.observeAllIncomes(), ledger.observeAllPayments(), ::Triple),
     ) { (ss, fs, shares), (exps, incs, pays) ->
         val fieldMap = fs.associateBy { it.id }
+        val sharesBySeason = shares.groupBy { it.seasonId }
+        val expsBySeason = exps.groupBy { it.seasonId }
+        val incsBySeason = incs.groupBy { it.seasonId }
+        val paysBySeason = pays.groupBy { it.seasonId }
         ss.map { s ->
             SeasonRow(
                 season = s,
                 field = fieldMap[s.fieldId],
                 result = calculate(
-                    s, shares.filter { it.seasonId == s.id }, exps.filter { it.seasonId == s.id },
-                    incs.filter { it.seasonId == s.id }, pays.filter { it.seasonId == s.id },
+                    s,
+                    sharesBySeason[s.id].orEmpty(),
+                    expsBySeason[s.id].orEmpty(),
+                    incsBySeason[s.id].orEmpty(),
+                    paysBySeason[s.id].orEmpty(),
                 ),
             )
         }
     }
 
     override fun seasonDetail(id: String): Flow<SeasonDetail> = combine(
-        seasons.observe(id).filterNotNull(), seasons.observeShares(id), ledger.observeExpenses(id),
-        ledger.observeIncomes(id), ledger.observePayments(id),
-    ) { s, shares, exps, incs, pays ->
+        combine(seasons.observe(id).filterNotNull(), fieldDao.observeAll(), seasons.observeShares(id), ::Triple),
+        combine(ledger.observeExpenses(id), ledger.observeIncomes(id), ledger.observePayments(id), ::Triple),
+    ) { (s, fs, shares), (exps, incs, pays) ->
         SeasonDetail(
-            season = s, field = fieldDao.get(s.fieldId), shares = shares, expenses = exps,
-            incomes = incs, payments = pays, result = calculate(s, shares, exps, incs, pays),
+            season = s,
+            field = fs.firstOrNull { it.id == s.fieldId },
+            shares = shares,
+            expenses = exps,
+            incomes = incs,
+            payments = pays,
+            result = calculate(s, shares, exps, incs, pays),
         )
     }
 
@@ -182,12 +183,18 @@ class RoomTarimRepository(private val db: AppDatabase) : TarimRepository {
     override fun stockRows(): Flow<List<StockRow>> = combine(
         stock.observeItems(), stock.observePurchases(), ledger.observeAllExpenses(),
     ) { items, purchases, exps ->
+        val purchasesByItem = purchases.groupBy { it.itemId }
+        val usagesByItem = HashMap<String, MutableList<Double>>()
+        for (e in exps) {
+            val sid = e.stockItemId ?: continue
+            usagesByItem.getOrPut(sid) { mutableListOf() }.add(e.quantity ?: 0.0)
+        }
         items.map { item ->
             StockRow(
                 item = item,
                 level = StockMath.level(
-                    purchases.filter { it.itemId == item.id }.map { StockLot(it.quantity, it.unitPrice) },
-                    exps.filter { it.stockItemId == item.id }.map { it.quantity ?: 0.0 },
+                    purchasesByItem[item.id].orEmpty().map { StockLot(it.quantity, it.unitPrice) },
+                    usagesByItem[item.id].orEmpty(),
                 ),
             )
         }
@@ -197,17 +204,19 @@ class RoomTarimRepository(private val db: AppDatabase) : TarimRepository {
     override suspend fun stockItem(id: String) = stock.getItem(id)
     override suspend fun saveStockItem(i: StockItemEntity) = stock.upsertItem(i.copy(updatedAt = now()))
 
-    override suspend fun deleteStockItem(id: String): Boolean {
-        val i = stock.getItem(id) ?: return true
-        if (ledger.countUsagesOf(id) > 0) return false
+    override suspend fun deleteStockItem(id: String): Boolean = db.withTransaction {
+        val i = stock.getItem(id) ?: return@withTransaction true
+        if (ledger.countUsagesOf(id) > 0) return@withTransaction false
         stock.upsertItem(i.copy(deleted = true, updatedAt = now()))
-        return true
+        true
     }
 
     override suspend fun purchase(id: String) = stock.getPurchase(id)
     override suspend fun savePurchase(p: StockPurchaseEntity) = stock.upsertPurchase(p.copy(updatedAt = now()))
     override suspend fun deletePurchase(id: String) {
-        stock.getPurchase(id)?.let { stock.upsertPurchase(it.copy(deleted = true, updatedAt = now())) }
+        db.withTransaction {
+            stock.getPurchase(id)?.let { stock.upsertPurchase(it.copy(deleted = true, updatedAt = now())) }
+        }
     }
 
     override fun allExpenses() = ledger.observeAllExpenses()
@@ -215,18 +224,24 @@ class RoomTarimRepository(private val db: AppDatabase) : TarimRepository {
     override suspend fun expense(id: String) = ledger.getExpense(id)
     override suspend fun saveExpense(e: ExpenseEntity) = ledger.upsertExpense(e.copy(updatedAt = now()))
     override suspend fun deleteExpense(id: String) {
-        ledger.getExpense(id)?.let { ledger.upsertExpense(it.copy(deleted = true, updatedAt = now())) }
+        db.withTransaction {
+            ledger.getExpense(id)?.let { ledger.upsertExpense(it.copy(deleted = true, updatedAt = now())) }
+        }
     }
 
     override suspend fun income(id: String) = ledger.getIncome(id)
     override suspend fun saveIncome(i: IncomeEntity) = ledger.upsertIncome(i.copy(updatedAt = now()))
     override suspend fun deleteIncome(id: String) {
-        ledger.getIncome(id)?.let { ledger.upsertIncome(it.copy(deleted = true, updatedAt = now())) }
+        db.withTransaction {
+            ledger.getIncome(id)?.let { ledger.upsertIncome(it.copy(deleted = true, updatedAt = now())) }
+        }
     }
 
     override suspend fun payment(id: String) = ledger.getPayment(id)
     override suspend fun savePayment(p: PaymentEntity) = ledger.upsertPayment(p.copy(updatedAt = now()))
     override suspend fun deletePayment(id: String) {
-        ledger.getPayment(id)?.let { ledger.upsertPayment(it.copy(deleted = true, updatedAt = now())) }
+        db.withTransaction {
+            ledger.getPayment(id)?.let { ledger.upsertPayment(it.copy(deleted = true, updatedAt = now())) }
+        }
     }
 }

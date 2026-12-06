@@ -1,5 +1,7 @@
 package com.tarlahesap.app.domain
 
+import java.util.EnumMap
+
 /** Masraf kategorisi. */
 enum class ExpenseCategory(val label: String) {
     GUBRE("Gübre"),
@@ -112,28 +114,59 @@ object SeasonCalculator {
         val incomeAlloc = allocate(totalIncome, incomeWeights)
 
         // Katılımcı olmayan biri para/stok koyduysa da hesaba dahil edilir (payı 0).
-        val ids = LinkedHashSet<String>().apply {
-            shares.forEach { add(it.personId) }
-            input.expenses.forEach { add(it.contributorId) }
-            input.incomes.forEach { add(it.receiverId) }
-            input.payments.forEach { add(it.fromId); add(it.toId) }
+        val shareIndex = HashMap<String, Int>(shares.size * 2)
+        val ids = LinkedHashSet<String>()
+        shares.forEachIndexed { idx, sh ->
+            shareIndex.putIfAbsent(sh.personId, idx)
+            ids.add(sh.personId)
+        }
+
+        val paidCashBy = HashMap<String, Kurus>()
+        val paidStockBy = HashMap<String, Kurus>()
+        val paidInKindBy = HashMap<String, Kurus>()
+        val catTotals = EnumMap<ExpenseCategory, Kurus>(ExpenseCategory::class.java)
+        val srcTotals = EnumMap<ExpenseSource, Kurus>(ExpenseSource::class.java)
+        for (e in input.expenses) {
+            ids.add(e.contributorId)
+            val targetMap = when (e.source) {
+                ExpenseSource.CASH -> paidCashBy
+                ExpenseSource.STOCK -> paidStockBy
+                ExpenseSource.IN_KIND -> paidInKindBy
+            }
+            targetMap[e.contributorId] = (targetMap[e.contributorId] ?: 0L) + e.amount
+            catTotals[e.category] = (catTotals[e.category] ?: 0L) + e.amount
+            srcTotals[e.source] = (srcTotals[e.source] ?: 0L) + e.amount
+        }
+
+        val incomeBy = HashMap<String, Kurus>()
+        for (inc in input.incomes) {
+            ids.add(inc.receiverId)
+            incomeBy[inc.receiverId] = (incomeBy[inc.receiverId] ?: 0L) + inc.amount
+        }
+
+        val sentBy = HashMap<String, Kurus>()
+        val receivedBy = HashMap<String, Kurus>()
+        for (p in input.payments) {
+            ids.add(p.fromId)
+            ids.add(p.toId)
+            sentBy[p.fromId] = (sentBy[p.fromId] ?: 0L) + p.amount
+            receivedBy[p.toId] = (receivedBy[p.toId] ?: 0L) + p.amount
         }
 
         val partners = ids.map { id ->
-            val idx = shares.indexOfFirst { it.personId == id }
-            val mine = input.expenses.filter { it.contributorId == id }
+            val idx = shareIndex[id] ?: -1
             PartnerResult(
                 personId = id,
                 expenseBp = if (idx >= 0) shares[idx].expenseBp else 0,
                 incomeBp = if (idx >= 0) shares[idx].incomeBp else 0,
-                paidCash = mine.filter { it.source == ExpenseSource.CASH }.sumOf { it.amount },
-                paidStock = mine.filter { it.source == ExpenseSource.STOCK }.sumOf { it.amount },
-                paidInKind = mine.filter { it.source == ExpenseSource.IN_KIND }.sumOf { it.amount },
+                paidCash = paidCashBy[id] ?: 0L,
+                paidStock = paidStockBy[id] ?: 0L,
+                paidInKind = paidInKindBy[id] ?: 0L,
                 expenseShare = if (idx >= 0) expenseAlloc[idx] else 0,
                 incomeShare = if (idx >= 0) incomeAlloc[idx] else 0,
-                incomeReceived = input.incomes.filter { it.receiverId == id }.sumOf { it.amount },
-                paymentsSent = input.payments.filter { it.fromId == id }.sumOf { it.amount },
-                paymentsReceived = input.payments.filter { it.toId == id }.sumOf { it.amount },
+                incomeReceived = incomeBy[id] ?: 0L,
+                paymentsSent = sentBy[id] ?: 0L,
+                paymentsReceived = receivedBy[id] ?: 0L,
             )
         }
 
@@ -141,12 +174,8 @@ object SeasonCalculator {
             areaDonum = input.areaDonum,
             totalExpense = totalExpense,
             totalIncome = totalIncome,
-            expenseByCategory = input.expenses.groupBy { it.category }
-                .mapValues { (_, v) -> v.sumOf { it.amount } }
-                .toSortedMap(compareBy { it.ordinal }),
-            expenseBySource = input.expenses.groupBy { it.source }
-                .mapValues { (_, v) -> v.sumOf { it.amount } }
-                .toSortedMap(compareBy { it.ordinal }),
+            expenseByCategory = catTotals,
+            expenseBySource = srcTotals,
             partners = partners,
             transfers = settle(partners.associate { it.personId to it.balance }),
             errors = errors,
@@ -168,23 +197,34 @@ object SeasonCalculator {
      * kesirli paya sahip olanlara (eşitlikte listede önce gelene) verilir; toplam her zaman [total]'dır.
      */
     fun allocate(total: Kurus, weights: List<Int>): List<Kurus> {
-        if (weights.isEmpty()) return emptyList()
-        val sumW = weights.sumOf { it.toLong() }
-        if (sumW <= 0L) return weights.map { 0L }
+        val n = weights.size
+        if (n == 0) return emptyList()
+        var sumW = 0L
+        for (w in weights) sumW += w.toLong()
+        if (sumW <= 0L) return List(n) { 0L }
         val sign = if (total < 0) -1L else 1L
         val abs = kotlin.math.abs(total)
-        val base = weights.map { abs * it / sumW }
-        val remainders = weights.map { (abs * it) % sumW }
-        var left = abs - base.sum()
-        val result = base.toMutableList()
-        val order = remainders.indices.sortedWith(compareByDescending<Int> { remainders[it] }.thenBy { it })
-        for (i in order) {
-            if (left == 0L) break
-            if (weights[i] == 0) continue
-            result[i] += 1
-            left--
+        val result = LongArray(n)
+        val remainders = LongArray(n)
+        var baseSum = 0L
+        for (i in 0 until n) {
+            val num = abs * weights[i]
+            val q = num / sumW
+            result[i] = q
+            remainders[i] = num % sumW
+            baseSum += q
         }
-        return result.map { it * sign }
+        var left = abs - baseSum
+        if (left > 0L) {
+            val order = (0 until n).sortedWith(compareByDescending<Int> { remainders[it] }.thenBy { it })
+            for (i in order) {
+                if (left == 0L) break
+                if (weights[i] == 0) continue
+                result[i] += 1L
+                left--
+            }
+        }
+        return List(n) { result[it] * sign }
     }
 
     /** Bakiyeleri en az sayıda ödemeyle kapatır (büyük borçlu → büyük alacaklı). */

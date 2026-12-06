@@ -21,11 +21,15 @@ object StockMath {
      * böylece bir masraf silinip düzenlendiğinde stok kendiliğinden düzelir.
      */
     fun level(purchases: List<StockLot>, usedQuantities: List<Double>): StockLevel {
-        val qty = purchases.sumOf { it.quantity }
-        val value = purchases.fold(BigDecimal.ZERO) { acc, l ->
-            acc + BigDecimal(l.quantity.toString()) * BigDecimal.valueOf(l.unitPrice)
+        var qty = 0.0
+        var value = BigDecimal.ZERO
+        for (l in purchases) {
+            if (!l.quantity.isFinite()) continue
+            qty += l.quantity
+            value = value.add(BigDecimal.valueOf(l.quantity).multiply(BigDecimal.valueOf(l.unitPrice)))
         }
-        val avg = if (qty <= 0.0) 0L else value.divide(BigDecimal(qty.toString()), 0, RoundingMode.HALF_UP).toLong()
+        val avg = if (!qty.isFinite() || qty <= 0.0) 0L
+        else value.divide(BigDecimal.valueOf(qty), 0, RoundingMode.HALF_UP).toLong()
         return StockLevel(purchased = qty, used = usedQuantities.sum(), avgUnitPrice = avg)
     }
 }

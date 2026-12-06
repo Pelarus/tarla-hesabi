@@ -14,7 +14,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Tek başına çalışan çiftçi için "Ben" kişisi hazır olsun.
-        lifecycleScope.launch { (application as TarlaHesapApp).repository.ensureSelf() }
+        if (savedInstanceState == null) {
+            lifecycleScope.launch { (application as TarlaHesapApp).repository.ensureSelf() }
+        }
         setContent {
             TarlaHesapTheme { TarlaHesapNav() }
         }

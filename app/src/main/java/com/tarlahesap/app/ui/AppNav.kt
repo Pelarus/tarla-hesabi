@@ -14,6 +14,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -88,9 +89,27 @@ class Navigator(val backStack: NavBackStack<NavKey>) {
 @Composable
 fun TarlaHesapNav() {
     val backStack = rememberNavBackStack(SeasonsTab)
-    val nav = Navigator(backStack)
+    val nav = remember(backStack) { Navigator(backStack) }
     val current = backStack.lastOrNull()
     val showBar = tabs.any { it.key == current }
+    val provider = remember(nav) {
+        entryProvider<NavKey> {
+            entry<SeasonsTab> { SeasonListScreen(nav) }
+            entry<StockTab> { StockListScreen(nav) }
+            entry<FieldsTab> { FieldListScreen(nav) }
+            entry<PeopleTab> { PersonListScreen(nav) }
+            entry<SeasonDetailRoute> { SeasonDetailScreen(it.id, nav) }
+            entry<SeasonEditRoute> { SeasonEditScreen(it.id, nav) }
+            entry<ExpenseEditRoute> { ExpenseEditScreen(it.seasonId, it.id, nav) }
+            entry<IncomeEditRoute> { IncomeEditScreen(it.seasonId, it.id, nav) }
+            entry<PaymentEditRoute> { PaymentEditScreen(it, nav) }
+            entry<StockItemRoute> { StockItemScreen(it.id, nav) }
+            entry<StockItemEditRoute> { StockItemEditScreen(it.id, nav) }
+            entry<PurchaseEditRoute> { PurchaseEditScreen(it.itemId, it.id, nav) }
+            entry<FieldEditRoute> { FieldEditScreen(it.id, nav) }
+            entry<PersonEditRoute> { PersonEditScreen(it.id, nav) }
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -105,22 +124,7 @@ fun TarlaHesapNav() {
                 rememberSaveableStateHolderNavEntryDecorator(),
                 rememberViewModelStoreNavEntryDecorator(),
             ),
-            entryProvider = entryProvider {
-                entry<SeasonsTab> { SeasonListScreen(nav) }
-                entry<StockTab> { StockListScreen(nav) }
-                entry<FieldsTab> { FieldListScreen(nav) }
-                entry<PeopleTab> { PersonListScreen(nav) }
-                entry<SeasonDetailRoute> { SeasonDetailScreen(it.id, nav) }
-                entry<SeasonEditRoute> { SeasonEditScreen(it.id, nav) }
-                entry<ExpenseEditRoute> { ExpenseEditScreen(it.seasonId, it.id, nav) }
-                entry<IncomeEditRoute> { IncomeEditScreen(it.seasonId, it.id, nav) }
-                entry<PaymentEditRoute> { PaymentEditScreen(it, nav) }
-                entry<StockItemRoute> { StockItemScreen(it.id, nav) }
-                entry<StockItemEditRoute> { StockItemEditScreen(it.id, nav) }
-                entry<PurchaseEditRoute> { PurchaseEditScreen(it.itemId, it.id, nav) }
-                entry<FieldEditRoute> { FieldEditScreen(it.id, nav) }
-                entry<PersonEditRoute> { PersonEditScreen(it.id, nav) }
-            },
+            entryProvider = provider,
         )
     }
 }

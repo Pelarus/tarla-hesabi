@@ -53,18 +53,19 @@ fun FieldListScreen(nav: Navigator) {
     ) { padding ->
         if (fields.isEmpty()) {
             EmptyState("Henüz tarla yok", "Tarlanızı adı ve dönüm bilgisiyle ekleyin.", padding)
-        }
-        LazyColumn(Modifier.fillMaxSize().consumeWindowInsets(padding), contentPadding = padding) {
-            items(fields, key = { it.id }) { f ->
-                ListItem(
-                    headlineContent = { Text(f.name) },
-                    supportingContent = {
-                        Text(listOf("${Numbers.format(f.areaDonum)} dönüm", f.location).filter { it.isNotBlank() }.joinToString(" · "))
-                    },
-                    leadingContent = { Icon(Icons.Default.Landscape, null) },
-                    modifier = Modifier.fillMaxWidth().clickable { nav.go(FieldEditRoute(f.id)) },
-                )
-                HorizontalDivider()
+        } else {
+            LazyColumn(Modifier.fillMaxSize().consumeWindowInsets(padding), contentPadding = padding) {
+                items(fields, key = { it.id }) { f ->
+                    ListItem(
+                        headlineContent = { Text(f.name) },
+                        supportingContent = {
+                            Text(listOf("${Numbers.format(f.areaDonum)} dönüm", f.location).filter { it.isNotBlank() }.joinToString(" · "))
+                        },
+                        leadingContent = { Icon(Icons.Default.Landscape, null) },
+                        modifier = Modifier.fillMaxWidth().clickable { nav.go(FieldEditRoute(f.id)) },
+                    )
+                    HorizontalDivider()
+                }
             }
         }
     }
@@ -105,9 +106,14 @@ class FieldEditViewModel(private val repo: TarimRepository, private val id: Stri
         }
     }
 
-    fun delete(done: () -> Unit) = viewModelScope.launch {
-        if (id == null || repo.deleteField(id)) done()
-        else message = "Bu tarlaya bağlı sezon var. Önce sezonları silin."
+    fun delete(done: () -> Unit) = launchChecked {
+        if (id == null || repo.deleteField(id)) {
+            done()
+            true
+        } else {
+            message = "Bu tarlaya bağlı sezon var. Önce sezonları silin."
+            false
+        }
     }
 }
 

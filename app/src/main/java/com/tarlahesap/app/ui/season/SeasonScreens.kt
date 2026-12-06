@@ -11,13 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,32 +98,33 @@ fun SeasonListScreen(nav: Navigator) {
                     "Dönüm başı maliyet, kâr ve ortaklar arası hesap otomatik çıkar.",
                 padding,
             )
-        }
-        LazyColumn(
-            Modifier.fillMaxSize().consumeWindowInsets(padding),
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp,
-                top = padding.calculateTopPadding() + 8.dp,
-                bottom = padding.calculateBottomPadding() + 88.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(rows, key = { it.season.id }) { row ->
-                val r = row.result
-                Card(onClick = { nav.go(SeasonDetailRoute(row.season.id)) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(seasonTitle(row.field, row.season), style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            if (row.season.closed) AssistChip(onClick = {}, label = { Text("Kapandı") })
-                        }
-                        Text("${Numbers.format(row.season.areaDonum)} dönüm", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        KeyValueRow("Masraf", "${money(r.totalExpense)}  (${money(r.expensePerDonum)}/dönüm)")
-                        KeyValueRow("Gelir", money(r.totalIncome))
-                        KeyValueRow("Net", money(r.net), emphasize = true, valueColor = signedColor(r.net))
-                        if (r.transfers.isNotEmpty()) {
-                            Text("Ortaklar arasında ${r.transfers.size} açık hesap var",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        } else {
+            LazyColumn(
+                Modifier.fillMaxSize().consumeWindowInsets(padding),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp,
+                    top = padding.calculateTopPadding() + 8.dp,
+                    bottom = padding.calculateBottomPadding() + 88.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(rows, key = { it.season.id }) { row ->
+                    val r = row.result
+                    Card(onClick = { nav.go(SeasonDetailRoute(row.season.id)) }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(seasonTitle(row.field, row.season), style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                if (row.season.closed) AssistChip(onClick = {}, label = { Text("Kapandı") })
+                            }
+                            Text("${Numbers.format(row.season.areaDonum)} dönüm", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            KeyValueRow("Masraf", "${money(r.totalExpense)}  (${money(r.expensePerDonum)}/dönüm)")
+                            KeyValueRow("Gelir", money(r.totalIncome))
+                            KeyValueRow("Net", money(r.net), emphasize = true, valueColor = signedColor(r.net))
+                            if (r.transfers.isNotEmpty()) {
+                                Text("Ortaklar arasında ${r.transfers.size} açık hesap var",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            }
                         }
                     }
                 }
@@ -218,7 +218,7 @@ class SeasonEditViewModel(private val repo: TarimRepository, private val id: Str
         }
     }
 
-    fun delete(done: () -> Unit) = viewModelScope.launch { id?.let { repo.deleteSeason(it) }; done() }
+    fun delete(done: () -> Unit) = launchOnce { id?.let { repo.deleteSeason(it) }; done() }
 }
 
 val CROPS = listOf("Buğday", "Arpa", "Mısır", "Pamuk", "Ayçiçeği", "Şeker pancarı", "Nohut", "Mercimek", "Domates", "Patates")
@@ -228,7 +228,7 @@ fun SeasonEditScreen(id: String?, nav: Navigator) {
     val vm = appViewModel { SeasonEditViewModel(it, id) }
     val fields by vm.fields.collectAsStateWithLifecycle(emptyList())
     val people by vm.people.collectAsStateWithLifecycle(emptyList())
-    val names = people.associate { it.id to it.name }
+    val names = remember(people) { people.associate { it.id to it.name } }
 
     FormScaffold(
         title = if (id == null) "Yeni sezon" else "Sezonu düzenle",

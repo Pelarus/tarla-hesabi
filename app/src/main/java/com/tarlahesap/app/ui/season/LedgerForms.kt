@@ -18,12 +18,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.tarlahesap.app.data.ExpenseEntity
@@ -54,7 +54,6 @@ import com.tarlahesap.app.ui.common.money
 import com.tarlahesap.app.ui.common.today
 import com.tarlahesap.app.ui.stock.UNITS
 import com.tarlahesap.app.ui.stock.qty
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -188,7 +187,7 @@ class ExpenseEditViewModel(private val repo: TarimRepository, private val season
         launchOnce { repo.saveExpense(e); done() }
     }
 
-    fun delete(done: () -> Unit) = viewModelScope.launch { id?.let { repo.deleteExpense(it) }; done() }
+    fun delete(done: () -> Unit) = launchOnce { id?.let { repo.deleteExpense(it) }; done() }
 }
 
 @Composable
@@ -196,7 +195,7 @@ fun ExpenseEditScreen(seasonId: String, id: String?, nav: Navigator) {
     val vm = appViewModel { ExpenseEditViewModel(it, seasonId, id) }
     val stockRows by vm.stockRows.collectAsStateWithLifecycle(emptyList())
     val allPeople by vm.allPeople.collectAsStateWithLifecycle(emptyList())
-    val names = allPeople.associate { it.id to it.name }
+    val names = remember(allPeople) { allPeople.associate { it.id to it.name } }
     val stockRow = stockRows.firstOrNull { it.item.id == vm.stockItemId }
     val isStock = vm.source == ExpenseSource.STOCK
 
@@ -387,7 +386,7 @@ class IncomeEditViewModel(private val repo: TarimRepository, private val seasonI
         launchOnce { repo.saveIncome(i); done() }
     }
 
-    fun delete(done: () -> Unit) = viewModelScope.launch { id?.let { repo.deleteIncome(it) }; done() }
+    fun delete(done: () -> Unit) = launchOnce { id?.let { repo.deleteIncome(it) }; done() }
 }
 
 @Composable
@@ -467,7 +466,7 @@ class PaymentEditViewModel(private val repo: TarimRepository, private val route:
         launchOnce { repo.savePayment(p); done() }
     }
 
-    fun delete(done: () -> Unit) = viewModelScope.launch { route.id?.let { repo.deletePayment(it) }; done() }
+    fun delete(done: () -> Unit) = launchOnce { route.id?.let { repo.deletePayment(it) }; done() }
 }
 
 @Composable

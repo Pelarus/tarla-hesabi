@@ -15,7 +15,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -28,6 +27,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -62,6 +62,7 @@ import com.tarlahesap.app.ui.common.formatDate
 import com.tarlahesap.app.ui.common.money
 import com.tarlahesap.app.ui.common.today
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 val UNITS = listOf("kg", "çuval", "ton", "lt", "adet", "paket", "kutu")
@@ -76,7 +77,7 @@ fun StockListScreen(nav: Navigator) {
     val vm = appViewModel { StockListViewModel(it) }
     val rows by vm.rows.collectAsStateWithLifecycle(emptyList())
     val people by vm.people.collectAsStateWithLifecycle(emptyList())
-    val names = people.associate { it.id to it.name }
+    val names = remember(people) { people.associate { it.id to it.name } }
     Scaffold(
         topBar = { TopAppBar(title = { Text("Stok / Depo") }) },
         floatingActionButton = {
@@ -90,25 +91,26 @@ fun StockListScreen(nav: Navigator) {
                     "masraf olarak yazılır ve ortağınızla hesapta sizin katkınız sayılır.",
                 padding,
             )
-        }
-        LazyColumn(Modifier.fillMaxSize().consumeWindowInsets(padding), contentPadding = padding) {
-            items(rows, key = { it.item.id }) { r ->
-                ListItem(
-                    headlineContent = { Text(r.item.name) },
-                    overlineContent = { Text("${r.item.category.label} · ${names[r.item.ownerId] ?: "?"}") },
-                    supportingContent = {
-                        Text("Ort. alış: ${money(r.level.avgUnitPrice)} / ${r.item.unit}")
-                    },
-                    trailingContent = {
-                        Text(
-                            qty(r.level.onHand, r.item.unit),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (r.level.onHand < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth().clickable { nav.go(StockItemRoute(r.item.id)) },
-                )
-                HorizontalDivider()
+        } else {
+            LazyColumn(Modifier.fillMaxSize().consumeWindowInsets(padding), contentPadding = padding) {
+                items(rows, key = { it.item.id }) { r ->
+                    ListItem(
+                        headlineContent = { Text(r.item.name) },
+                        overlineContent = { Text("${r.item.category.label} · ${names[r.item.ownerId] ?: "?"}") },
+                        supportingContent = {
+                            Text("Ort. alış: ${money(r.level.avgUnitPrice)} / ${r.item.unit}")
+                        },
+                        trailingContent = {
+                            Text(
+                                qty(r.level.onHand, r.item.unit),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (r.level.onHand < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().clickable { nav.go(StockItemRoute(r.item.id)) },
+                    )
+                    HorizontalDivider()
+                }
             }
         }
     }
@@ -121,7 +123,7 @@ class StockListViewModel(repo: TarimRepository) : ViewModel() {
 
 // ---------------- Malzeme detayı ----------------
 
-data class UsageRow(val seasonId: String, val date: Long, val quantity: Double, val unitPrice: Long?, val amount: Long, val description: String)
+data class UsageRow(val expenseId: String, val seasonId: String, val date: Long, val quantity: Double, val unitPrice: Long?, val amount: Long, val description: String)
 
 data class StockItemUi(
     val row: com.tarlahesap.app.data.StockRow?,
@@ -138,10 +140,10 @@ class StockItemViewModel(repo: TarimRepository, id: String) : ViewModel() {
             ownerName = people.firstOrNull { it.id == row?.item?.ownerId }?.name ?: "",
             purchases = ps.filter { it.itemId == id },
             usages = exps.filter { it.stockItemId == id }.map {
-                UsageRow(it.seasonId, it.date, it.quantity ?: 0.0, it.unitPrice, it.amount, it.description)
+                UsageRow(it.id, it.seasonId, it.date, it.quantity ?: 0.0, it.unitPrice, it.amount, it.description)
             },
         )
-    }
+    }.distinctUntilChanged()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -199,7 +201,7 @@ fun StockItemScreen(id: String, nav: Navigator) {
                 Text("Bu malzeme henüz bir sezonda kullanılmadı. Sezon ekranından \"Masraf ekle → Stoktan\" ile kullanabilirsiniz.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            items(u.usages) { us ->
+            items(u.usages, key = { "u" + it.expenseId }) { us ->
                 ListItem(
                     headlineContent = { Text(qty(us.quantity, unit)) },
                     supportingContent = { Text("${formatDate(us.date)} · ${us.unitPrice?.let { money(it) } ?: "-"} / $unit · ${us.description}") },
@@ -238,7 +240,7 @@ class StockItemEditViewModel(private val repo: TarimRepository, private val id: 
         val owner = ownerId ?: return
         if (name.isBlank() || unit.isBlank()) return
         val q = Numbers.parse(initialQty)
-        val p = Money.parse(initialPrice)
+        val p = Money.parse(initialPrice)?.takeIf { it >= 0L }
         if (id == null && initialQty.isNotBlank() && (q == null || q <= 0 || p == null)) return
         launchOnce {
             val item = (existing ?: StockItemEntity(name = "", category = category, unit = unit, ownerId = owner))
@@ -251,9 +253,14 @@ class StockItemEditViewModel(private val repo: TarimRepository, private val id: 
         }
     }
 
-    fun delete(done: () -> Unit) = viewModelScope.launch {
-        if (id == null || repo.deleteStockItem(id)) done()
-        else message = "Bu malzeme sezon masraflarında kullanılmış. Önce o masrafları silin."
+    fun delete(done: () -> Unit) = launchChecked {
+        if (id == null || repo.deleteStockItem(id)) {
+            done()
+            true
+        } else {
+            message = "Bu malzeme sezon masraflarında kullanılmış. Önce o masrafları silin."
+            false
+        }
     }
 }
 
@@ -306,7 +313,7 @@ class PurchaseEditViewModel(private val repo: TarimRepository, private val itemI
     }
 
     val q get() = Numbers.parse(quantity)?.takeIf { it > 0 }
-    val p get() = Money.parse(unitPrice)
+    val p get() = Money.parse(unitPrice)?.takeIf { it >= 0L }
 
     fun save(done: () -> Unit) {
         showErrors = true
@@ -319,7 +326,7 @@ class PurchaseEditViewModel(private val repo: TarimRepository, private val itemI
         }
     }
 
-    fun delete(done: () -> Unit) = viewModelScope.launch { id?.let { repo.deletePurchase(it) }; done() }
+    fun delete(done: () -> Unit) = launchOnce { id?.let { repo.deletePurchase(it) }; done() }
 }
 
 @Composable

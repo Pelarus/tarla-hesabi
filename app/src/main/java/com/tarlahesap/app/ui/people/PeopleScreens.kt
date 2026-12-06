@@ -102,9 +102,14 @@ class PersonEditViewModel(private val repo: TarimRepository, private val id: Str
         }
     }
 
-    fun delete(done: () -> Unit) = viewModelScope.launch {
-        if (id == null || repo.deletePerson(id)) done()
-        else message = "Bu kişi bir sezonda ortak olarak kayıtlı (ya da sizsiniz), bu yüzden silinemez."
+    fun delete(done: () -> Unit) = launchChecked {
+        if (id == null || repo.deletePerson(id)) {
+            done()
+            true
+        } else {
+            message = "Bu kişi bir sezonda ortak olarak kayıtlı (ya da sizsiniz), bu yüzden silinemez."
+            false
+        }
     }
 }
 

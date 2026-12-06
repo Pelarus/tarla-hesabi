@@ -226,8 +226,10 @@ fun DateField(label: String, value: Long, onChange: (Long) -> Unit) {
         Box(Modifier.matchParentSize().clickable { open = true })
     }
     if (open) {
-        val utc = Instant.ofEpochMilli(value).atZone(ZoneId.systemDefault()).toLocalDate()
-            .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val utc = remember(value) {
+            Instant.ofEpochMilli(value).atZone(ZoneId.systemDefault()).toLocalDate()
+                .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
         val state = rememberDatePickerState(initialSelectedDateMillis = utc)
         DatePickerDialog(
             onDismissRequest = { open = false },
@@ -310,19 +312,24 @@ fun AppFab(label: String, onClick: () -> Unit) {
     }
 }
 
-/** Form ViewModel'i: "Kaydet"e çift dokunulunca kayıt iki kez yazılmasın. */
+/** Form ViewModel'i: "Kaydet" / "Sil"e çift dokunulunca işlem iki kez çalışmasın. */
 abstract class FormViewModel : ViewModel() {
     private var busy = false
 
     protected fun launchOnce(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        launchChecked { block(); true }
+    }
+
+    /** Çift dokunmayı engeller; işlem ekranı kapatmadıysa (false) kilidi geri açar. */
+    protected fun launchChecked(block: suspend kotlinx.coroutines.CoroutineScope.() -> Boolean) {
         if (busy) return
         busy = true
         viewModelScope.launch {
+            var keepLocked = false
             try {
-                block()
-            } catch (e: Throwable) {
-                busy = false
-                throw e
+                keepLocked = block()
+            } finally {
+                if (!keepLocked) busy = false
             }
         }
     }
